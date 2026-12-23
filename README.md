@@ -17,8 +17,14 @@ Needs macOS on Apple Silicon, or Linux with KVM.
 
 ```sh
 uv run claude-sandbox                     # no access to host files
+uv run claude-sandbox --clone ~/path/to/repo   # works in a disposable clone (safest)
 uv run claude-sandbox -w ~/path/to/repo   # mounts the folder read-write at /workspace
 ```
+
+`--clone` clones the repository into `~/claude-clones`, so Claude never touches your
+working copy, untracked files or `.env`. Secrets committed to history are still in the
+clone. When you exit, it prints the commands that fetch Claude's commits into a
+`claude-work` branch. Don't run git, or open an editor, inside the clone.
 
 **`-w` is not protected by the VM.** Code in the sandbox can write anything in that
 folder, including `.git/config`, `.git/hooks`, Makefiles, package scripts and `.envrc`,
@@ -30,3 +36,12 @@ The first run installs Claude Code; then use `/login`. The sandbox is kept after
 exit, so the install and the login persist. The login token is stored on the sandbox's
 disk, where anything running in that sandbox can read it. `msb list` shows the
 sandboxes and `msb remove <name>` deletes one.
+
+### Keeping the login token out of the sandbox
+
+Run `claude setup-token` on your machine and export the result as
+`CLAUDE_CODE_OAUTH_TOKEN` before starting `claude-sandbox`. The sandbox sees only a
+placeholder, filled in on requests to `api.anthropic.com`. Code there can still use the
+token, so revoke it when you are done. It is stored in the macOS Keychain under
+`dev.microsandbox.managed-secret`. `msb remove` deleted it in our tests; check Keychain
+Access afterwards. A changed token needs the sandbox removed and recreated.

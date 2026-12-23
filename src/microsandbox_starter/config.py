@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from microsandbox import Destination, MountConfig, Network, NetworkPolicy, Rule, TlsConfig
+from microsandbox import Destination, MountConfig, Network, NetworkPolicy, Rule, SecretEntry, TlsConfig
 
 
 @dataclass(frozen=True)
@@ -16,6 +16,8 @@ class SandboxConfig:
     allowed_domains: tuple[str, ...] = ()
     # Guest path -> mount, for example {"/workspace": Volume.bind("/host/dir")}.
     volumes: dict[str, MountConfig] = field(default_factory=dict)
+    # The guest sees placeholders; real values are filled in on the way out.
+    secrets: tuple[SecretEntry, ...] = ()
     # Hard cap on the sandbox lifetime, in seconds. None means no cap.
     max_duration_s: int | None = 600
 
@@ -39,6 +41,8 @@ class SandboxConfig:
             "network": self.network(),
             "volumes": self.volumes,
         }
+        if self.secrets:
+            kwargs["secrets"] = list(self.secrets)
         if self.max_duration_s is not None:
             kwargs["max_duration"] = self.max_duration_s
         return kwargs
