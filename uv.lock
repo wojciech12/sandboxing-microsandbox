@@ -1,0 +1,33 @@
+version = 1
+revision = 5
+requires-python = ">=3.13"
+
+[[package]]
+name = "microsandbox"
+version = "0.8.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "microsandbox-core" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/47/05/82703c7e73d2d5d1e69e6aa9a6513215267b08d8a124092da491a320c9e3/microsandbox-0.8.7-cp310-abi3-macosx_14_0_arm64.whl", hash = "sha256:bd5531770d2b4b4e1feac6a77dc69d28070723039337867302322f2aac455f3b", size = 53575671, upload-time = "2026-12-19T07:31:56.312Z" },
+]
+
+[[package]]
+name = "microsandbox-core"
+version = "0.8.7"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ce/ae/8fa64d0bfe9a534ab18e3a09f2eb16398e0d95b28f4145869854096d6594/microsandbox_core-0.8.7-py3-none-any.whl", hash = "sha256:2d36cf040a0019d380cc9f2f668f0867a2629d8bbe483be3c61c903f67feb527", size = 44325, upload-time = "2026-12-19T07:31:30.351Z" },
+]
+
+[[package]]
+name = "microsandbox-starter"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "microsandbox" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "microsandbox", specifier = ">=0.8.7" }]
