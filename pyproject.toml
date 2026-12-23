@@ -13,6 +13,7 @@ dependencies = [
 
 [project.scripts]
 microsandbox-starter = "microsandbox_starter:main"
+claude-sandbox = "microsandbox_starter.claude:main"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]

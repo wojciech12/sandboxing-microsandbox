@@ -17,7 +17,7 @@ for url in ("https://pypi.org/simple/", "https://example.com/"):
 
 
 async def run(config: SandboxConfig) -> None:
-    sandbox = await Sandbox.create(config.name, **config.create_kwargs())
+    sandbox = await Sandbox.create(config.name, **config.create_kwargs(), replace=True)
     try:
         await sandbox.fs.write("/tmp/probe.py", PROBE.encode())
         result = await sandbox.exec("python3", ["/tmp/probe.py"], timeout=60.0)
