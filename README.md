@@ -45,3 +45,18 @@ placeholder, filled in on requests to `api.anthropic.com`. Code there can still 
 token, so revoke it when you are done. It is stored in the macOS Keychain under
 `dev.microsandbox.managed-secret`. `msb remove` deleted it in our tests; check Keychain
 Access afterwards. A changed token needs the sandbox removed and recreated.
+
+## Example: one policy language with OPA
+
+- `policy/org.rego`: approved domains, images and limits.
+- `policy/sandbox.rego`: generates a sandbox config from a profile and checks it.
+
+Needs [OPA](https://www.openpolicyagent.org/docs) 1.x (`brew install opa`).
+
+```sh
+opa check --strict policy && opa test policy     # test the rules
+uv run policy-sandbox python-deps                # or: offline
+```
+
+This is an example. `claude-sandbox` does not use these policies, and anyone who can run
+`msb` directly can bypass them.
