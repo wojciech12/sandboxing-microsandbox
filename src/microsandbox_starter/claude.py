@@ -5,28 +5,60 @@ import asyncio
 import fcntl
 import hashlib
 import os
+import shlex
+import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from microsandbox import HostPermissions, Sandbox, Volume
+from microsandbox import (
+    HostPermissions,
+    Patch,
+    Sandbox,
+    SandboxNotFoundError,
+    Secret,
+    SecretSubstitution,
+    Volume,
+)
 
 from .config import SandboxConfig
 
 WORKSPACE = "/workspace"
+TOKEN_VAR = "CLAUDE_CODE_OAUTH_TOKEN"
+CLONES = Path.home() / "claude-clones"
 MSB_HOME = Path(os.environ.get("MSB_HOME", Path.home() / ".microsandbox")).resolve()
 
 
-def claude_config(workspace: Path | None) -> SandboxConfig:
+def short_hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:8]
+
+
+def claude_config(workspace: Path | None, token: str | None = None) -> SandboxConfig:
     # One sandbox per mounted folder, because mounts are fixed at creation.
     name = "claude"
     volumes = {}
     if workspace:
-        name += "-" + hashlib.sha256(str(workspace).encode()).hexdigest()[:8]
+        name += "-" + short_hash(str(workspace))
         # MIRROR applies guest file modes to the host files. The default leaves
         # edited files at 0600 and drops their executable bits.
         volumes[WORKSPACE] = Volume.bind(
             str(workspace), host_permissions=HostPermissions.MIRROR
+        )
+    secrets = ()
+    # /login
+    login_domains = ("platform.claude.com", "claude.ai")
+    if token:
+        name += "-token"
+        login_domains = ()
+        secrets = (
+            Secret.env(
+                TOKEN_VAR,
+                value=token,
+                allow=["api.anthropic.com"],
+                # Only this header. Substituting in every header lets the guest
+                # get the real token echoed back in a response.
+                substitution=SecretSubstitution(header_fields=("authorization",)),
+            ),
         )
     return SandboxConfig(
         name=name,
@@ -40,13 +72,12 @@ def claude_config(workspace: Path | None) -> SandboxConfig:
         },
         allowed_domains=(
             "api.anthropic.com",
-            # /login
-            "platform.claude.com",
-            "claude.ai",
+            *login_domains,
             # installing Claude Code
             "registry.npmjs.org",
         ),
         volumes=volumes,
+        secrets=secrets,
         max_duration_s=None,
     )
 
@@ -72,10 +103,72 @@ def session_lock(name: str) -> Iterator[None]:
         yield
 
 
-async def run(workspace: Path | None, claude_args: list[str]) -> int:
-    config = claude_config(workspace)
+def git(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def disposable_clone(repo: Path) -> Path:
+    """Clone repo for the sandbox to work in, or reuse the earlier clone.
+
+    Git is never run inside an existing clone: the sandbox can edit its config and
+    hooks, which would then execute on the host.
+    """
+    clone = CLONES / f"{repo.name}-{short_hash(str(repo))}"
+    if clone.exists():
+        print(f"Reusing {clone} (delete it to start from a fresh clone).")
+        return clone
+    CLONES.mkdir(exist_ok=True)
+    subprocess.run(
+        ["git", "clone", "--no-local", "--single-branch", "--no-tags", "--", str(repo), str(clone)],
+        check=True,
+    )
+    # Commits in the guest need an identity. Safe only now, before the first mount.
+    for key in ("user.name", "user.email"):
+        if value := git(repo, "config", key):
+            git(clone, "config", key, value)
+    return clone
+
+
+def fetch_instructions(repo: Path, clone: Path) -> str:
+    return f"""
+To review Claude's commits (do not run git inside the clone):
+  cd {shlex.quote(str(repo))}
+  git -c fetch.fsckObjects=true fetch --no-tags {shlex.quote(str(clone))} +HEAD:claude-work
+  git log -p HEAD..claude-work"""
+
+
+def check_token_unchanged(name: str, token: str, exists: bool) -> None:
+    """Secrets are fixed at creation, so a new token needs a new sandbox."""
+    record = MSB_HOME / f"{name}.token-sha256"
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    if not exists:
+        record.write_text(digest)
+    elif not record.exists() or record.read_text() != digest:
+        raise SystemExit(
+            f"{TOKEN_VAR} changed since sandbox '{name}' was created. "
+            f"Remove it with: uv run msb remove {name}"
+        )
+
+
+async def run(workspace: Path | None, claude_args: list[str], token: str | None) -> int:
+    config = claude_config(workspace, token)
+    kwargs = config.create_kwargs()
+    if token:
+        try:
+            await Sandbox.get(config.name)
+            exists = True
+        except SandboxNotFoundError:
+            exists = False
+        check_token_unchanged(config.name, token, exists)
+        # Skips the first-run login screen, which the token makes unnecessary.
+        kwargs["patches"] = [
+            Patch.text("/root/.claude.json", '{"hasCompletedOnboarding": true}')
+        ]
     # Creates the sandbox the first time, then reuses its disk (and your login).
-    sandbox = await Sandbox.connect_or_create(config.name, **config.create_kwargs())
+    sandbox = await Sandbox.connect_or_create(config.name, **kwargs)
     try:
         if (await sandbox.shell("command -v claude")).exit_code != 0:
             print("Installing Claude Code (first run only)...")
@@ -92,13 +185,29 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Run Claude Code in a microsandbox. Other arguments go to claude."
     )
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
         "-w", "--workspace", type=Path, help="host folder to mount read-write"
+    )
+    source.add_argument(
+        "--clone", type=Path, metavar="REPO", help="work in a disposable clone of REPO"
     )
     args, claude_args = parser.parse_known_args()
     workspace = args.workspace.resolve(strict=True) if args.workspace else None
     if workspace and unsafe_workspace(workspace):
         parser.error(f"refusing to mount {workspace}: choose a project folder")
-    with session_lock(claude_config(workspace).name):
-        code = asyncio.run(run(workspace, claude_args))
+    repo = None
+    if args.clone:
+        top = git(args.clone, "rev-parse", "--show-toplevel")
+        if not top:
+            parser.error(f"{args.clone} is not a git repository")
+        repo = Path(top).resolve()
+        if repo.is_relative_to(CLONES.resolve()):
+            parser.error("--clone needs your own repository, not a sandbox clone")
+        workspace = disposable_clone(repo).resolve()
+    token = os.environ.get(TOKEN_VAR)
+    with session_lock(claude_config(workspace, token).name):
+        code = asyncio.run(run(workspace, claude_args, token))
+    if repo:
+        print(fetch_instructions(repo, workspace))
     raise SystemExit(code)
