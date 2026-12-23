@@ -61,6 +61,12 @@ uv run policy-sandbox python-deps                # or: offline
 This is an example. `claude-sandbox` does not use these policies, and anyone who can run
 `msb` directly can bypass them.
 
+## Documentation
+
+- [microsandbox docs](https://docs.microsandbox.dev)
+- [microsandbox for AI agents, including MCP setup](https://docs.microsandbox.dev/getting-started/agents)
+- [microsandbox MCP server](https://github.com/superradcompany/microsandbox-mcp)
+
 ## License
 
 [Apache-2.0](LICENSE)
