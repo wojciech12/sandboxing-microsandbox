@@ -60,3 +60,7 @@ uv run policy-sandbox python-deps                # or: offline
 
 This is an example. `claude-sandbox` does not use these policies, and anyone who can run
 `msb` directly can bypass them.
+
+## License
+
+[Apache-2.0](LICENSE)
