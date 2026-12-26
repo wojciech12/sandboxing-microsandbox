@@ -32,10 +32,40 @@ which can then run on your machine, even from a plain `git status`. Check them b
 using the folder on the host, or mount a disposable clone. `/`, your home folder and
 microsandbox's data folder are refused. One session per sandbox at a time.
 
-The first run installs Claude Code; then use `/login`. The sandbox is kept after you
+With the default `node:24` image, the first run installs Claude Code. Then use `/login`. The sandbox is kept after you
 exit, so the install and the login persist. The login token is stored on the sandbox's
-disk, where anything running in that sandbox can read it. `msb list` shows the
-sandboxes and `msb remove <name>` deletes one.
+disk, where anything running in that sandbox can read it. `uv run msb list` shows the
+sandboxes and `uv run msb remove <name>` deletes one.
+
+### Customizing the sandbox
+
+`images/claude-dev/Dockerfile` is an Ubuntu 24.04 image with Claude Code, Python 3.13,
+uv and git. Edit it to add your own tools. Build it with Podman (or Docker) and load it
+into microsandbox, without a registry. On macOS, run `podman machine start` first.
+
+```sh
+podman build -t claude-dev images/claude-dev
+podman save claude-dev | uv run msb load --tag claude-dev
+uv run claude-sandbox --image claude-dev \
+  --allow-domain pypi.org --allow-domain files.pythonhosted.org \
+  --clone ~/path/to/repo
+```
+
+`--allow-domain` opens more of the network; the two above let uv install packages. Code
+in the sandbox can send data to any allowed domain. uv keeps the project's environment
+in `/opt/venv`, so a mounted `.venv` from your machine is left alone.
+
+Limits of this setup:
+
+- `--allow-domain` takes exact hostnames. Wildcards and URLs are rejected.
+- Only Python 3.13 is installed, and the domains above don't let uv download another.
+  Change the version in the Dockerfile and rebuild.
+- All projects in a sandbox share `/opt/venv`, so `uv sync` in one can remove another's
+  packages.
+- Use `uv add` or `uv run --with`, not `uv pip install`, which targets `.venv`.
+
+Each image name and domain list gets its own sandbox, with its own `/login`. A sandbox
+keeps the image it was created from: after rebuilding, remove it with `uv run msb remove <name>`.
 
 ### Keeping the login token out of the sandbox
 
