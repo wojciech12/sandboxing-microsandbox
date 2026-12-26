@@ -19,4 +19,6 @@ RUN uv python install --default 3.13
 # The installer writes a machine ID that every sandbox would otherwise share.
 RUN curl -fsSL https://claude.ai/install.sh | bash && rm -f /root/.claude.json
 
-WORKDIR /root
+# WORKDIR alone leaves the folder out of the saved image with Podman.
+RUN mkdir /workspace
+WORKDIR /workspace

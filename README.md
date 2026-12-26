@@ -21,6 +21,9 @@ uv run claude-sandbox --clone ~/path/to/repo   # works in a disposable clone (sa
 uv run claude-sandbox -w ~/path/to/repo   # mounts the folder read-write at /workspace
 ```
 
+Claude starts in `/workspace` in all three. Without `-w` or `--clone`, that folder is on
+the sandbox's own disk.
+
 `--clone` clones the repository into `~/claude-clones`, so Claude never touches your
 working copy, untracked files or `.env`. Secrets committed to history are still in the
 clone. When you exit, it prints the commands that fetch Claude's commits into a
@@ -63,6 +66,13 @@ Limits of this setup:
 - All projects in a sandbox share `/opt/venv`, so `uv sync` in one can remove another's
   packages.
 - Use `uv add` or `uv run --with`, not `uv pip install`, which targets `.venv`.
+
+The `Makefile` has shortcuts for these commands (`make` lists them):
+
+```sh
+make image                          # build and load; ENGINE=docker for Docker
+make claude CLONE=~/path/to/repo    # or MOUNT=, or neither
+```
 
 Each image name and domain list gets its own sandbox, with its own `/login`. A sandbox
 keeps the image it was created from: after rebuilding, remove it with `uv run msb remove <name>`.
