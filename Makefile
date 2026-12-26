@@ -12,7 +12,7 @@ ARGS ?=
 path = $(patsubst ~/%,$(HOME)/%,$(1))
 
 .DEFAULT_GOAL := help
-.PHONY: help image claude list remove test
+.PHONY: help image claude list remove
 
 help: ## Show this help
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
@@ -31,6 +31,3 @@ list: ## List sandboxes
 remove: ## Remove a sandbox, with its login and files (NAME=sandbox)
 	@test -n "$(NAME)" || { echo "usage: make remove NAME=<sandbox>"; exit 1; }
 	uv run msb remove $(NAME)
-
-test: ## Check and test the OPA policies
-	opa check --strict policy && opa test policy
