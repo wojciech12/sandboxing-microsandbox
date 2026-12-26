@@ -196,8 +196,9 @@ async def run(
             result = await sandbox.shell("npm install -g @anthropic-ai/claude-code")
             if result.exit_code != 0:
                 raise RuntimeError(result.stderr_text)
-        cwd = WORKSPACE if workspace else "/root"
-        return await sandbox.attach("claude", claude_args, cwd=cwd)
+        # Without a mount, the image may not have the folder.
+        await sandbox.shell(f"mkdir -p {WORKSPACE}")
+        return await sandbox.attach("claude", claude_args, cwd=WORKSPACE)
     finally:
         await sandbox.stop()
 
