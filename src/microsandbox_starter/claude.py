@@ -5,6 +5,7 @@ import asyncio
 import fcntl
 import hashlib
 import os
+import re
 import shlex
 import subprocess
 from collections.abc import Iterator
@@ -25,6 +26,7 @@ from .config import SandboxConfig
 
 WORKSPACE = "/workspace"
 TOKEN_VAR = "CLAUDE_CODE_OAUTH_TOKEN"
+DEFAULT_IMAGE = "node:24"
 CLONES = Path.home() / "claude-clones"
 MSB_HOME = Path(os.environ.get("MSB_HOME", Path.home() / ".microsandbox")).resolve()
 
@@ -33,8 +35,23 @@ def short_hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:8]
 
 
-def claude_config(workspace: Path | None, token: str | None = None) -> SandboxConfig:
-    # One sandbox per mounted folder, because mounts are fixed at creation.
+def hostname(value: str) -> str:
+    """Reject URLs, ports and wildcards, which would silently never match."""
+    label = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+    if not re.fullmatch(rf"({label}\.)+{label}", value, re.IGNORECASE):
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not an exact hostname, such as pypi.org"
+        )
+    return value.lower()
+
+
+def claude_config(
+    workspace: Path | None,
+    token: str | None = None,
+    image: str = DEFAULT_IMAGE,
+    extra_domains: tuple[str, ...] = (),
+) -> SandboxConfig:
+    # One sandbox per folder, image and domain list: all are fixed at creation.
     name = "claude"
     volumes = {}
     if workspace:
@@ -44,6 +61,8 @@ def claude_config(workspace: Path | None, token: str | None = None) -> SandboxCo
         volumes[WORKSPACE] = Volume.bind(
             str(workspace), host_permissions=HostPermissions.MIRROR
         )
+    if image != DEFAULT_IMAGE or extra_domains:
+        name += "-" + short_hash("\n".join((image, *sorted(extra_domains))))
     secrets = ()
     # /login
     login_domains = ("platform.claude.com", "claude.ai")
@@ -62,7 +81,7 @@ def claude_config(workspace: Path | None, token: str | None = None) -> SandboxCo
         )
     return SandboxConfig(
         name=name,
-        image="node:24",
+        image=image,
         cpus=2,
         memory_mib=4096,
         env={
@@ -75,6 +94,7 @@ def claude_config(workspace: Path | None, token: str | None = None) -> SandboxCo
             *login_domains,
             # installing Claude Code
             "registry.npmjs.org",
+            *extra_domains,
         ),
         volumes=volumes,
         secrets=secrets,
@@ -153,8 +173,9 @@ def check_token_unchanged(name: str, token: str, exists: bool) -> None:
         )
 
 
-async def run(workspace: Path | None, claude_args: list[str], token: str | None) -> int:
-    config = claude_config(workspace, token)
+async def run(
+    config: SandboxConfig, workspace: Path | None, claude_args: list[str], token: str | None
+) -> int:
     kwargs = config.create_kwargs()
     if token:
         try:
@@ -165,7 +186,7 @@ async def run(workspace: Path | None, claude_args: list[str], token: str | None)
         check_token_unchanged(config.name, token, exists)
         # Skips the first-run login screen, which the token makes unnecessary.
         kwargs["patches"] = [
-            Patch.text("/root/.claude.json", '{"hasCompletedOnboarding": true}')
+            Patch.text("/root/.claude.json", '{"hasCompletedOnboarding": true}', replace=True)
         ]
     # Creates the sandbox the first time, then reuses its disk (and your login).
     sandbox = await Sandbox.connect_or_create(config.name, **kwargs)
@@ -192,6 +213,19 @@ def main() -> None:
     source.add_argument(
         "--clone", type=Path, metavar="REPO", help="work in a disposable clone of REPO"
     )
+    parser.add_argument(
+        "--image",
+        default=DEFAULT_IMAGE,
+        help="sandbox image, with Claude Code or npm in it (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--allow-domain",
+        action="append",
+        type=hostname,
+        default=[],
+        metavar="DOMAIN",
+        help="let the sandbox reach this exact hostname too (repeatable)",
+    )
     args, claude_args = parser.parse_known_args()
     workspace = args.workspace.resolve(strict=True) if args.workspace else None
     if workspace and unsafe_workspace(workspace):
@@ -206,8 +240,9 @@ def main() -> None:
             parser.error("--clone needs your own repository, not a sandbox clone")
         workspace = disposable_clone(repo).resolve()
     token = os.environ.get(TOKEN_VAR)
-    with session_lock(claude_config(workspace, token).name):
-        code = asyncio.run(run(workspace, claude_args, token))
+    config = claude_config(workspace, token, args.image, tuple(args.allow_domain))
+    with session_lock(config.name):
+        code = asyncio.run(run(config, workspace, claude_args, token))
     if repo:
         print(fetch_instructions(repo, workspace))
     raise SystemExit(code)
